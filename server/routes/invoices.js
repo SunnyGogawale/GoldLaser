@@ -86,6 +86,38 @@ const truncate = (s, max = 140) => {
   return str.slice(0, max) + '…';
 };
 
+const normalizeInvoiceItem = (item) => {
+  const parsedAmount = Number(item?.amount);
+  const quantity = Number(item?.quantity);
+  const rate = Number(item?.rate);
+  const amount = item?.amount === '' || item?.amount === null || item?.amount === undefined
+    ? Number.isFinite(quantity) && Number.isFinite(rate) ? quantity * rate : 0
+    : Number.isFinite(parsedAmount) ? parsedAmount : 0;
+  const normalized = {
+    ...item,
+    product: String(item?.product || ''),
+    description: String(item?.description || ''),
+    amount
+  };
+
+  for (const field of ['quantity', 'rate']) {
+    if (item?.[field] === '' || item?.[field] === null || item?.[field] === undefined) {
+      delete normalized[field];
+      continue;
+    }
+
+    const value = Number(item[field]);
+    if (Number.isFinite(value)) normalized[field] = value;
+    else delete normalized[field];
+  }
+
+  return normalized;
+};
+
+const calculateInvoiceTotal = (items) => (
+  (Array.isArray(items) ? items : []).reduce((total, item) => total + (Number(item?.amount) || 0), 0)
+);
+
 const matchesInvoiceSearch = (searchableParts, searchTerms) => {
   const searchableText = searchableParts
     .map((part) => String(part ?? ''))
@@ -118,11 +150,7 @@ const normalizeInvoiceValue = (field, value) => {
 
   if (field === 'items') {
     const arr = Array.isArray(value) ? value : [];
-    return arr.map((it) => ({
-      product: String(it?.product || ''),
-      description: String(it?.description || ''),
-      amount: Number(it?.amount) || 0
-    }));
+    return arr.map(normalizeInvoiceItem);
   }
 
   if (field === 'attachments') {
@@ -143,11 +171,7 @@ const normalizeInvoiceValue = (field, value) => {
         title: String(memo?.title || ''),
         description: String(memo?.description || ''),
         memoItems: Array.isArray(memo?.memoItems)
-          ? memo.memoItems.map((item) => ({
-              product: String(item?.product || ''),
-              description: String(item?.description || ''),
-              amount: Number(item?.amount) || 0
-            }))
+          ? memo.memoItems.map(normalizeInvoiceItem)
           : [],
         createdAt: memo?.createdAt || new Date().toISOString()
       }));
@@ -429,7 +453,7 @@ router.post(['/', '/csv-import'], async (req, res) => {
     await ensureInvoiceProducts(normalizedItems, authUser?.id);
     const normalizedMemos = normalizeInvoiceValue('memos', req.body.memos || []);
     const normalizedAttachments = normalizeInvoiceValue('attachments', req.body.attachments);
-    const requestedTotal = Number(req.body.totalAmount || 0);
+    const invoiceTotal = calculateInvoiceTotal(normalizedItems);
 
     const existingInvoice = generatedId
       ? await Invoice.findOne({ invoiceNumber: generatedId, clientId: req.body.clientId, clientType: req.body.clientType })
@@ -468,6 +492,9 @@ router.post(['/', '/csv-import'], async (req, res) => {
       if (newItem) {
         updateOps.$push.items = { $each: [newItem] };
       }
+      if (normalizedMemos.length > 0) {
+        updateOps.$push.memos = { $each: normalizedMemos };
+      }
 
       const updatedInvoice = await Invoice.findByIdAndUpdate(existingInvoice._id, updateOps, { new: true });
       return res.status(200).json(updatedInvoice);
@@ -482,7 +509,7 @@ router.post(['/', '/csv-import'], async (req, res) => {
       items: normalizedItems,
       memos: normalizedMemos,
       attachments: normalizedAttachments,
-      totalAmount: requestedTotal || normalizedItems.reduce((sum, item) => sum + Number(item?.amount || 0), 0),
+      totalAmount: invoiceTotal,
       createdBy: authUser?.id || null,
       createdByName: authUser?.fullName || '',
       createdByEmail: authUser?.email || '',
@@ -523,6 +550,15 @@ router.put('/:id', async (req, res) => {
     delete update.activity;
 
     const authUser = await getAuthUserInfo(req);
+    if (Array.isArray(update.items)) {
+      update.items = normalizeInvoiceValue('items', update.items);
+    }
+    if (Array.isArray(update.memos)) {
+      update.memos = normalizeInvoiceValue('memos', update.memos);
+    }
+    update.totalAmount = calculateInvoiceTotal(
+      Array.isArray(update.items) ? update.items : existing.items
+    );
     await ensureInvoiceProducts(update.items, authUser?.id);
     update.updatedBy = authUser?.id || null;
     update.updatedByName = authUser?.fullName || '';
@@ -590,3 +626,4 @@ router.delete('/:id', async (req, res) => {
 module.exports = router;
 module.exports.normalizeInvoiceValue = normalizeInvoiceValue;
 module.exports.matchesInvoiceSearch = matchesInvoiceSearch;
+module.exports.calculateInvoiceTotal = calculateInvoiceTotal;

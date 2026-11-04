@@ -1,6 +1,7 @@
 const normalizeInvoiceItems = (items = []) => {
   if (!Array.isArray(items)) return [];
   return items.map((item) => ({
+    ...item,
     product: String(item?.product || ''),
     description: String(item?.description || ''),
     amount: Number(item?.amount) || 0

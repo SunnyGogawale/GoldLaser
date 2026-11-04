@@ -44,6 +44,14 @@ const invoiceItemSchema = new mongoose.Schema({
     type: String,
     default: ''
   },
+  quantity: {
+    type: Number,
+    default: undefined
+  },
+  rate: {
+    type: Number,
+    default: undefined
+  },
   amount: {
     type: Number,
     required: true

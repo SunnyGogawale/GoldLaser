@@ -90,6 +90,47 @@ const truncate = (s, max = 140) => {
   return str.slice(0, max) + '…';
 };
 
+const normalizeInvoiceItem = (item) => {
+  const source = item?.toObject?.() || item || {};
+  const parsedAmount = Number(source.amount);
+  const quantity = Number(source.quantity);
+  const rate = Number(source.rate);
+  const amount = source.amount === '' || source.amount === null || source.amount === undefined
+    ? Number.isFinite(quantity) && Number.isFinite(rate) ? quantity * rate : 0
+    : Number.isFinite(parsedAmount) ? parsedAmount : 0;
+  const normalized = {
+    ...source,
+    product: String(source.product || ''),
+    description: String(source.description || ''),
+    amount
+  };
+
+  for (const field of ['quantity', 'rate']) {
+    if (source[field] === '' || source[field] === null || source[field] === undefined) {
+      delete normalized[field];
+      continue;
+    }
+
+    const value = Number(source[field]);
+    if (Number.isFinite(value)) normalized[field] = value;
+    else delete normalized[field];
+  }
+
+  return normalized;
+};
+
+const calculateInvoiceTotal = (items) => (
+  (Array.isArray(items) ? items : []).reduce((total, item) => total + (Number(item?.amount) || 0), 0)
+);
+
+const hasInvoiceItemContent = (item) => Boolean(
+  String(item?.product || '').trim()
+  || String(item?.description || '').trim()
+  || Number(item?.amount) !== 0
+  || item?.quantity !== undefined
+  || item?.rate !== undefined
+);
+
 const matchesInvoiceSearch = (searchableParts, searchTerms) => {
   const searchableText = searchableParts
     .map((part) => String(part ?? ''))
@@ -122,11 +163,7 @@ const normalizeInvoiceValue = (field, value) => {
 
   if (field === 'items') {
     const arr = Array.isArray(value) ? value : [];
-    return arr.map((it) => ({
-      product: String(it?.product || ''),
-      description: String(it?.description || ''),
-      amount: Number(it?.amount) || 0
-    }));
+    return arr.map(normalizeInvoiceItem);
   }
 
   if (field === 'attachments') {
@@ -147,11 +184,7 @@ const normalizeInvoiceValue = (field, value) => {
         title: String(memo?.title || ''),
         description: String(memo?.description || ''),
         memoItems: Array.isArray(memo?.memoItems)
-          ? memo.memoItems.map((item) => ({
-              product: String(item?.product || ''),
-              description: String(item?.description || ''),
-              amount: Number(item?.amount) || 0
-            }))
+          ? memo.memoItems.map(normalizeInvoiceItem)
           : [],
         createdAt: memo?.createdAt || new Date().toISOString()
       }));
@@ -471,7 +504,8 @@ router.post('/', async (req, res) => {
     }
 
     const authUser = await getAuthUserInfo(req);
-    await ensureInvoiceProducts(req.body.items, authUser?.id);
+    const normalizedItems = normalizeInvoiceValue('items', req.body.items || []).filter(hasInvoiceItemContent);
+    await ensureInvoiceProducts(normalizedItems, authUser?.id);
     const normalizedMemos = normalizeInvoiceValue('memos', req.body.memos || []);
     if (!req.body.clientId || !isObjectId(req.body.clientId)) {
       return res.status(400).json({ message: 'Valid client is required' });
@@ -479,9 +513,11 @@ router.post('/', async (req, res) => {
     if (!req.body.invoiceDate) {
       return res.status(400).json({ message: 'Invoice date is required' });
     }
-    if (!Array.isArray(req.body.items) || req.body.items.length === 0) {
+    const hasMemoItems = normalizedMemos.some((memo) => memo.memoItems.some(hasInvoiceItemContent));
+    if (normalizedItems.length === 0 && !hasMemoItems) {
       return res.status(400).json({ message: 'At least one item is required' });
     }
+    const invoiceTotal = calculateInvoiceTotal(normalizedItems);
 
     const existingInvoice = generatedId
       ? await Invoice.findOne({ invoiceNumber: generatedId })
@@ -490,11 +526,15 @@ router.post('/', async (req, res) => {
     if (existingInvoice) {
       const { updateOps } = buildInvoiceMergeUpdateOps({
         existingInvoice,
-        incomingItems: req.body.items,
+        incomingItems: normalizedItems,
         transactionDescription: req.body.transactionDescription,
         invoiceDate: req.body.invoiceDate,
         authUser
       });
+
+      if (normalizedMemos.length > 0) {
+        updateOps.$push.memos = { $each: normalizedMemos };
+      }
 
       const updatedInvoice = await Invoice.findByIdAndUpdate(existingInvoice._id, updateOps, { new: true });
       return res.status(200).json(updatedInvoice);
@@ -506,10 +546,10 @@ router.post('/', async (req, res) => {
       clientId: req.body.clientId,
       clientType: req.body.clientType || 'Vendor',
       invoiceDate: req.body.invoiceDate,
-      items: req.body.items,
+      items: normalizedItems,
       memos: normalizedMemos,
       attachments: normalizeInvoiceValue('attachments', req.body.attachments),
-      totalAmount: req.body.totalAmount,
+      totalAmount: invoiceTotal,
       createdBy: authUser?.id || null,
       createdByName: authUser?.fullName || '',
       createdByEmail: authUser?.email || '',
@@ -551,6 +591,18 @@ router.put('/:id', async (req, res) => {
     delete update.activity;
 
     const authUser = await getAuthUserInfo(req);
+    if (Array.isArray(update.items)) {
+      update.items = normalizeInvoiceValue('items', update.items).filter(hasInvoiceItemContent);
+    }
+    if (Array.isArray(update.memos)) {
+      update.memos = normalizeInvoiceValue('memos', update.memos);
+    }
+    const resultingItems = Array.isArray(update.items) ? update.items : normalizeInvoiceValue('items', existing.items);
+    const resultingMemos = Array.isArray(update.memos) ? update.memos : normalizeInvoiceValue('memos', existing.memos);
+    if (resultingItems.length === 0 && !resultingMemos.some((memo) => memo.memoItems.some(hasInvoiceItemContent))) {
+      return res.status(400).json({ message: 'At least one item is required' });
+    }
+    update.totalAmount = calculateInvoiceTotal(resultingItems);
     await ensureInvoiceProducts(update.items, authUser?.id);
     update.updatedBy = authUser?.id || null;
     update.updatedByName = authUser?.fullName || '';
@@ -634,3 +686,5 @@ router.delete('/:id', async (req, res) => {
 module.exports = router;
 module.exports.normalizeInvoiceValue = normalizeInvoiceValue;
 module.exports.matchesInvoiceSearch = matchesInvoiceSearch;
+module.exports.calculateInvoiceTotal = calculateInvoiceTotal;
+module.exports.hasInvoiceItemContent = hasInvoiceItemContent;

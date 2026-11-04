@@ -91,6 +91,29 @@ test('shared renderer supports multipage invoice item tables', async () => {
   assert.ok(pageCount > 1)
 })
 
+test('sale invoice PDF excludes memo items', async () => {
+  const generated = await generateInvoicePdfBlob({
+    invoiceType: 'sale',
+    invoice: {
+      invoiceNumber: 'SI-MEMO-1',
+      invoiceDate: '2026-10-05',
+      totalAmount: 125,
+      items: [{ product: 'Invoice Item', description: 'Billable item', amount: 125 }],
+      memos: [{
+        title: 'Internal memo',
+        description: 'Not part of the invoice',
+        memoItems: [{ product: 'Memo Only Item', description: 'Do not bill', amount: 5000 }]
+      }]
+    },
+    companySettings: { companyName: 'Northline Studio Ltd' }
+  })
+  const pdfText = await extractPdfText(generated.blob)
+
+  assert.ok(pdfText.includes('(Invoice Item)'))
+  assert.ok(!pdfText.includes('Memo Only Item'))
+  assert.ok(pdfText.includes('($125.00)'))
+})
+
 test('invoice PDF embeds the company logo when configured', async () => {
   for (const invoiceType of ['sale', 'purchase']) {
     const generated = await generateInvoicePdfBlob({

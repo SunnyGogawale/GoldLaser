@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
-import { Save, RotateCcw, Trash2, Edit2, X, Search, Eye, MoreVertical, Plus, UploadCloud, FileText, Image as ImageIcon, MoreHorizontal, Download, Clock3 } from 'lucide-react';
+import { Save, RotateCcw, Trash2, Edit2, X, Search, Eye, MoreVertical, Plus, UploadCloud, FileText, Image as ImageIcon, MoreHorizontal, Download, Clock3, ArrowRight, ArrowLeft } from 'lucide-react';
 import EmptyDataCard from '../../../components/EmptyDataCard';
 import { LoadingSkeleton, SkeletonCardList, SkeletonDetail, SkeletonOptionRows, SkeletonTable } from '../../../components/SkeletonUI'
 import { getAuthToken, getAuthValue } from '../../../utils/authStorage';
@@ -8,6 +8,10 @@ import MotionButton from '../../../components/MotionButton'
 import ActionMenuPortal from '../../../components/ActionMenuPortal'
 import CommonPDFViewer from '../../../components/CommonPDFViewer'
 import { generateInvoicePdfBlob } from '../../../utils/invoicePdf'
+import {
+  moveInvoiceItemToMemo as moveInvoiceItemToMemoState,
+  moveMemoItemToInvoice as moveMemoItemToInvoiceState
+} from '../../../utils/invoiceItems'
 import { getActionDropdownPosition } from '../../../utils/dropdownPosition'
 import { handleApiError, showSuccessToast, showErrorToast } from '../../../utils/toast'
 import { formatDateMMDDYYYY, formatDateTimeMMDDYYYY } from '../../../utils/formatters'
@@ -461,11 +465,17 @@ function Invoice() {
   }
 
   const getInvoiceItemDescription = (invoice) => {
-    const descriptions = (Array.isArray(invoice?.items) ? invoice.items : [])
+    const mainItems = Array.isArray(invoice?.items) ? invoice.items : []
+    const descriptions = (mainItems.length > 0
+      ? mainItems
+      : (Array.isArray(invoice?.memos) ? invoice.memos : [])
+        .flatMap((memo) => Array.isArray(memo?.memoItems) ? memo.memoItems : [])
+    )
       .map((item) => String(item?.description || '').trim())
       .filter(Boolean)
 
-    return descriptions.map((description, index) => `${index + 1}. ${description}`).join('\n')
+    const separator = mainItems.length > 0 ? '\n' : ', '
+    return descriptions.map((description, index) => `${index + 1}. ${description}`).join(separator)
   }
 
   const getInvoiceListDescription = (invoice) => {
@@ -622,7 +632,17 @@ function Invoice() {
       newErrors.invoiceDate = 'Invoice date is required';
     }
 
-    if (invoiceForm.items.length === 0) {
+    const hasMemoItems = (Array.isArray(invoiceForm.memos) ? invoiceForm.memos : []).some((memo) =>
+      (Array.isArray(memo?.memoItems) ? memo.memoItems : []).some((item) => (
+        String(item?.product || '').trim()
+        || String(item?.description || '').trim()
+        || Number(item?.amount) !== 0
+        || item?.quantity !== undefined
+        || item?.rate !== undefined
+      ))
+    );
+
+    if (invoiceForm.items.length === 0 && !hasMemoItems) {
       newErrors.items = 'At least one item is required';
     }
 
@@ -694,19 +714,11 @@ function Invoice() {
   });
 
   const addMemoRow = () => {
-    setInvoiceForm(prev => ({
-      ...prev,
-      memos: [...(Array.isArray(prev.memos) ? prev.memos : []), createMemoEntry()]
-    }));
-  };
-
-  const handleMemoChange = (index, field, value) => {
-    setInvoiceForm(prev => ({
-      ...prev,
-      memos: (Array.isArray(prev.memos) ? prev.memos : []).map((memo, memoIndex) =>
-        memoIndex === index ? { ...memo, [field]: value } : memo
-      )
-    }));
+    setInvoiceForm(prev => {
+      const memos = Array.isArray(prev.memos) ? prev.memos : [];
+      if (memos.length > 0) return prev;
+      return { ...prev, memos: [createMemoEntry()] };
+    });
   };
 
   const handleMemoItemChange = (memoIndex, itemIndex, field, value) => {
@@ -756,6 +768,20 @@ function Invoice() {
     setInvoiceForm(prev => ({
       ...prev,
       memos: (Array.isArray(prev.memos) ? prev.memos : []).filter((_, memoIndex) => memoIndex !== index)
+    }));
+  };
+
+  const moveMemoItemToInvoice = (memoIndex, itemIndex) => {
+    setInvoiceForm(prev => ({
+      ...prev,
+      ...moveMemoItemToInvoiceState(prev.items, prev.memos, memoIndex, itemIndex)
+    }));
+  };
+
+  const moveInvoiceItemToMemo = (itemIndex) => {
+    setInvoiceForm(prev => ({
+      ...prev,
+      ...moveInvoiceItemToMemoState(prev.items, prev.memos, itemIndex)
     }));
   };
 
@@ -1063,15 +1089,13 @@ function Invoice() {
       clientType: clientType,
       invoiceDate: new Date(invoice.invoiceDate).toISOString().split('T')[0],
       transactionDescription: invoice.transactionDescription || '',
-      items: invoice.items.map(item => ({
-        product: item.product,
-        description: item.description,
-        amount: item.amount
-      })),
+      items: invoice.items.map(item => ({ ...item })),
       memos: Array.isArray(invoice.memos) ? invoice.memos.map(memo => ({
+        ...memo,
         id: memo?.id || `memo-${Date.now()}-${Math.random().toString(16).slice(2)}`,
         title: memo?.title || '',
         description: memo?.description || '',
+        memoItems: Array.isArray(memo?.memoItems) ? memo.memoItems.map(item => ({ ...item })) : [],
         createdAt: memo?.createdAt || new Date().toISOString()
       })) : [],
       attachments: Array.isArray(invoice.attachments) ? invoice.attachments : [],
@@ -1093,6 +1117,7 @@ function Invoice() {
       invoiceDate: new Date().toISOString().split('T')[0],
       transactionDescription: '',
       items: [{ product: '', description: '', amount: 0 }],
+      memos: [],
       attachments: [],
       totalAmount: 0
     });
@@ -1114,6 +1139,7 @@ function Invoice() {
       invoiceDate: new Date().toISOString().split('T')[0],
       transactionDescription: '',
       items: [{ product: '', description: '', amount: 0 }],
+      memos: [],
       attachments: [],
       totalAmount: 0
     });
@@ -2006,26 +2032,28 @@ function Invoice() {
                       >
                         <Plus size={14} /> Add Row
                       </MotionButton>
-                      {/* <MotionButton
-                        type="button"
-                        onClick={addMemoRow}
-                        disabled={loading}
-                        style={{
-                          padding: '0.25rem 0.75rem',
-                          background: 'transparent',
-                          color: 'var(--text-header)',
-                          border: '1px solid var(--border)',
-                          borderRadius: '6px',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '0.25rem',
-                          cursor: 'pointer',
-                          fontWeight: 600,
-                          fontSize: '0.875rem'
-                        }}
-                      >
-                        <Plus size={14} /> Add Memo
-                      </MotionButton> */}
+                      {!(invoiceForm.memos || []).length && (
+                        <MotionButton
+                          type="button"
+                          onClick={addMemoRow}
+                          disabled={loading}
+                          style={{
+                            padding: '0.25rem 0.75rem',
+                            background: 'transparent',
+                            color: 'var(--text-header)',
+                            border: '1px solid var(--border)',
+                            borderRadius: '6px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.25rem',
+                            cursor: 'pointer',
+                            fontWeight: 600,
+                            fontSize: '0.875rem'
+                          }}
+                        >
+                          <Plus size={14} /> Add Memo
+                        </MotionButton>
+                      )}
                     </div>
                   </div>
 
@@ -2151,6 +2179,18 @@ function Invoice() {
                               />
                             </td>
                             <td style={{ padding: '0.5rem', textAlign: 'center' }}>
+                              {(invoiceForm.memos || []).length > 0 && (
+                                <MotionButton
+                                  type="button"
+                                  onClick={() => moveInvoiceItemToMemo(index)}
+                                  disabled={loading}
+                                  title="Move to Memo Items"
+                                  aria-label={`Move invoice item ${index + 1} to Memo Items`}
+                                  style={{ background: 'transparent', border: 'none', color: 'var(--primary)', cursor: loading ? 'not-allowed' : 'pointer', padding: '0.25rem' }}
+                                >
+                                  <ArrowLeft size={16} />
+                                </MotionButton>
+                              )}
                               <MotionButton
                                 type="button"
                                 onClick={() => removeItemRow(index)}
@@ -2185,23 +2225,6 @@ function Invoice() {
                           <MotionButton type="button" onClick={() => removeMemoRow(memoIndex)} style={{ border: '1px solid var(--border)', background: 'transparent', borderRadius: '6px', padding: '0.35rem 0.65rem', color: 'var(--danger)', cursor: 'pointer', fontWeight: 700 }}>
                             Delete Memo
                           </MotionButton>
-                        </div>
-
-                        <div style={{ display: 'grid', gap: '0.75rem', marginBottom: '0.9rem' }}>
-                          <input
-                            type="text"
-                            value={memo.title || ''}
-                            onChange={(e) => handleMemoChange(memoIndex, 'title', e.target.value)}
-                            placeholder="Memo title"
-                            style={{ width: '100%', padding: '0.5rem 0.75rem', border: '1px solid var(--border)', borderRadius: '6px', background: 'var(--bg-card)', color: 'var(--text-header)', fontSize: '0.875rem' }}
-                          />
-                          <textarea
-                            value={memo.description || ''}
-                            onChange={(e) => handleMemoChange(memoIndex, 'description', e.target.value)}
-                            placeholder="Add memo details"
-                            rows={3}
-                            style={{ width: '100%', resize: 'vertical', padding: '0.5rem 0.75rem', border: '1px solid var(--border)', borderRadius: '6px', background: 'var(--bg-card)', color: 'var(--text-header)', fontSize: '0.875rem' }}
-                          />
                         </div>
 
                         <div style={{ marginBottom: '0.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -2257,6 +2280,16 @@ function Invoice() {
                                     />
                                   </td>
                                   <td style={{ padding: '0.5rem', textAlign: 'center' }}>
+                                    <MotionButton
+                                      type="button"
+                                      onClick={() => moveMemoItemToInvoice(memoIndex, itemIndex)}
+                                      disabled={loading}
+                                      title="Move to Invoice Items"
+                                      aria-label={`Move memo item ${itemIndex + 1} to Invoice Items`}
+                                      style={{ background: 'transparent', border: 'none', color: 'var(--primary)', cursor: loading ? 'not-allowed' : 'pointer', padding: '0.25rem' }}
+                                    >
+                                      <ArrowRight size={16} />
+                                    </MotionButton>
                                     <MotionButton type="button" onClick={() => removeMemoItemRow(memoIndex, itemIndex)} disabled={(Array.isArray(memo.memoItems) ? memo.memoItems : []).length === 1} style={{ background: 'transparent', border: 'none', color: (Array.isArray(memo.memoItems) ? memo.memoItems : []).length === 1 ? 'var(--text-muted)' : 'var(--danger)', cursor: (Array.isArray(memo.memoItems) ? memo.memoItems : []).length === 1 ? 'not-allowed' : 'pointer', padding: '0.25rem' }}>
                                       <Trash2 size={16} />
                                     </MotionButton>
@@ -3033,6 +3066,21 @@ function Invoice() {
                           <div style={{ whiteSpace: 'pre-wrap', color: 'var(--text-main)', fontSize: '0.875rem', lineHeight: 1.5 }}>
                             {memo?.description || '—'}
                           </div>
+                          {(memo?.memoItems || []).length > 0 && (
+                            <div style={{ marginTop: '0.75rem', display: 'grid', gap: '0.4rem' }}>
+                              {(memo.memoItems || []).map((item, itemIndex) => (
+                                <div key={item?._id || itemIndex} style={{ display: 'flex', justifyContent: 'space-between', gap: '0.75rem', color: 'var(--text-main)', fontSize: '0.82rem' }}>
+                                  <span>
+                                    {item?.product || '—'}
+                                    {item?.description ? ` — ${item.description}` : ''}
+                                    {item?.quantity !== undefined ? ` · Qty ${item.quantity}` : ''}
+                                    {item?.rate !== undefined ? ` · Rate $${Number(item.rate).toFixed(2)}` : ''}
+                                  </span>
+                                  <span>${Number(item?.amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       ))}
                     </div>

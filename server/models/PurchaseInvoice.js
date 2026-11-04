@@ -44,9 +44,40 @@ const invoiceItemSchema = new mongoose.Schema({
     type: String,
     default: ''
   },
+  quantity: {
+    type: Number,
+    default: undefined
+  },
+  rate: {
+    type: Number,
+    default: undefined
+  },
   amount: {
     type: Number,
     required: true
+  }
+});
+
+const memoInvoiceItemSchema = new mongoose.Schema({
+  product: {
+    type: String,
+    default: ''
+  },
+  description: {
+    type: String,
+    default: ''
+  },
+  quantity: {
+    type: Number,
+    default: undefined
+  },
+  rate: {
+    type: Number,
+    default: undefined
+  },
+  amount: {
+    type: Number,
+    default: 0
   }
 });
 
@@ -79,7 +110,7 @@ const invoiceMemoSchema = new mongoose.Schema({
     default: ''
   },
   memoItems: {
-    type: [invoiceItemSchema],
+    type: [memoInvoiceItemSchema],
     default: []
   },
   createdAt: {

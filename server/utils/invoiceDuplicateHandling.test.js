@@ -18,3 +18,16 @@ test('buildInvoiceMergeUpdateOps appends items and updates totals for duplicate 
   assert.equal(result.appendedItems[0].product, 'Widget');
   assert.equal(result.updateOps.$push.items.$each[0].description, 'Imported');
 });
+
+test('buildInvoiceMergeUpdateOps preserves quantity and rate for appended items', () => {
+  const result = buildInvoiceMergeUpdateOps({
+    existingInvoice: { totalAmount: 0 },
+    incomingItems: [{ product: 'Widget', quantity: 3, rate: 12, amount: 36 }],
+    transactionDescription: '',
+    invoiceDate: null,
+    authUser: null
+  });
+
+  assert.equal(result.updateOps.$push.items.$each[0].quantity, 3);
+  assert.equal(result.updateOps.$push.items.$each[0].rate, 12);
+});

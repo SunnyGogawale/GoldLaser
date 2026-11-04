@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { normalizeInvoiceValue } = require('../routes/invoices');
+const { calculateInvoiceTotal, normalizeInvoiceValue } = require('../routes/invoices');
 
 test('normalizeInvoiceValue keeps memo entries with title, description, and memo items intact', () => {
   const normalized = normalizeInvoiceValue('memos', [
@@ -10,7 +10,7 @@ test('normalizeInvoiceValue keeps memo entries with title, description, and memo
       description: 'Call customer tomorrow',
       createdAt: '2026-08-29T10:00:00.000Z',
       memoItems: [
-        { product: 'Ring', description: 'Repair fee', amount: -1000 }
+        { product: 'Ring', description: 'Repair fee', quantity: 2, rate: 500, amount: -1000 }
       ]
     }
   ]);
@@ -23,7 +23,27 @@ test('normalizeInvoiceValue keeps memo entries with title, description, and memo
     memoItems: [{
       product: 'Ring',
       description: 'Repair fee',
+      quantity: 2,
+      rate: 500,
       amount: -1000
     }]
   }]);
+});
+
+test('calculateInvoiceTotal uses only the supplied main invoice items', () => {
+  const mainItems = [{ product: 'Ring', amount: 125 }];
+
+  assert.equal(calculateInvoiceTotal(mainItems), 125);
+});
+
+test('normalizing an item with quantity and rate derives its amount when none is entered', () => {
+  const [item] = normalizeInvoiceValue('items', [{
+    product: 'Ring',
+    description: 'Gold band',
+    quantity: 2,
+    rate: 50
+  }]);
+
+  assert.equal(item.amount, 100);
+  assert.equal(calculateInvoiceTotal([item]), 100);
 });
