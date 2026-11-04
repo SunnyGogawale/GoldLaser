@@ -90,6 +90,15 @@ const truncate = (s, max = 140) => {
   return str.slice(0, max) + '…';
 };
 
+const matchesInvoiceSearch = (searchableParts, searchTerms) => {
+  const searchableText = searchableParts
+    .map((part) => String(part ?? ''))
+    .join(' ')
+    .toLowerCase();
+
+  return searchTerms.every((term) => searchableText.includes(String(term).toLowerCase()));
+};
+
 const normalizeInvoiceValue = (field, value) => {
   if (value === null || value === undefined) return value;
 
@@ -193,7 +202,7 @@ router.get('/', async (req, res) => {
     const limit = parseInt(req.query.limit) || 25;
     const skip = (page - 1) * limit;
     const search = String(req.query.search || '').trim();
-    const searchLower = search.toLowerCase();
+    const searchTerms = search.toLowerCase().split(/\s+/).filter(Boolean);
     const sortColumn = req.query.sortColumn || 'invoiceDate';
     const sortOrder = req.query.sortOrder === 'asc' ? 1 : -1;
 
@@ -251,12 +260,7 @@ router.get('/', async (req, res) => {
           ...itemAmounts
         ];
 
-        const searchableText = searchableParts
-          .map((part) => String(part ?? ''))
-          .join(' ')
-          .toLowerCase();
-
-        return searchableText.includes(searchLower);
+        return matchesInvoiceSearch(searchableParts, searchTerms);
       });
     }
 
@@ -629,3 +633,4 @@ router.delete('/:id', async (req, res) => {
 
 module.exports = router;
 module.exports.normalizeInvoiceValue = normalizeInvoiceValue;
+module.exports.matchesInvoiceSearch = matchesInvoiceSearch;

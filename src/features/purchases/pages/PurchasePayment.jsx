@@ -1542,7 +1542,7 @@ function PurchasePayment() {
           formatDate={formatDate}
           title="Purchase Payment"
           customerLabel="Vendor Name"
-          searchPlaceholder="Search any payment field..."
+          searchPlaceholder="Search payment fields or keywords..."
         />
       )}
 
@@ -2465,7 +2465,7 @@ function PurchasePayment() {
             <Search size={14} color="var(--text-muted)" style={{ marginRight: '0.4rem' }} />
             <input
               type="text"
-              placeholder="Search any payment field..."
+              placeholder="Search payment fields or keywords..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               style={{

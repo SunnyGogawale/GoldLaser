@@ -110,6 +110,15 @@ const truncate = (s, max = 140) => {
   return str.slice(0, max) + '…';
 };
 
+const matchesPaymentSearch = (searchableParts, searchTerms) => {
+  const searchableText = searchableParts
+    .map((part) => String(part ?? ''))
+    .join(' ')
+    .toLowerCase();
+
+  return searchTerms.every((term) => searchableText.includes(String(term).toLowerCase()));
+};
+
 const calculatePaymentListAmount = (paymentAmount = 0, allocations = [], availableCredit = 0) => {
   const enteredAmount = Math.max(0, Number(paymentAmount) || 0);
   if (enteredAmount > 0) return Math.round((enteredAmount + Number.EPSILON) * 100) / 100;
@@ -414,7 +423,7 @@ router.get('/', async (req, res) => {
     const limit = parseInt(req.query.limit) || 25;
     const skip = (page - 1) * limit;
     const search = String(req.query.search || '').trim();
-    const searchLower = search.toLowerCase();
+    const searchTerms = search.toLowerCase().split(/\s+/).filter(Boolean);
     const sortColumn = req.query.sortColumn || 'paymentDate';
     const sortOrder = req.query.sortOrder === 'asc' ? 1 : -1;
 
@@ -492,12 +501,7 @@ router.get('/', async (req, res) => {
           ...allocationAmounts
         ];
 
-        const searchableText = searchableParts
-          .map((part) => String(part ?? ''))
-          .join(' ')
-          .toLowerCase();
-
-        return searchableText.includes(searchLower);
+        return matchesPaymentSearch(searchableParts, searchTerms);
       });
     }
 
@@ -966,3 +970,4 @@ router.delete('/:id', requireAuth, async (req, res) => {
 });
 
 module.exports = router;
+module.exports.matchesPaymentSearch = matchesPaymentSearch;

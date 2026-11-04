@@ -1177,7 +1177,7 @@ function PurchaseInvoice() {
           formatDate={formatDateDDMMMYYYY}
           title="Purchase Invoice"
           clientLabel="Vendor Name"
-          searchPlaceholder="Search any invoice field..."
+          searchPlaceholder="Search invoice fields or keywords..."
         />
       )}
 
@@ -1834,7 +1834,7 @@ function PurchaseInvoice() {
               <Search size={14} color="var(--text-muted)" style={{ marginRight: '0.4rem' }} />
               <input
                 type="text"
-                placeholder="Search any invoice field..."
+                placeholder="Search invoice fields or keywords..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 style={{
