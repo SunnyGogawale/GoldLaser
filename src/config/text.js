@@ -1,7 +1,7 @@
 export const NAVIGATION_LABELS = Object.freeze({
   dashboard: 'Dashboard',
   customers: 'Customer Masters',
-  vendors: 'Vender Masters',
+  vendors: 'Vendor Masters',
   invoices: 'Sales Invoice',
   payments: 'Sales Payment',
   purchaseInvoices: 'Purchase Invoice',

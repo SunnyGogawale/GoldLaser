@@ -1,75 +1,62 @@
-import React from 'react';
-import { useNavigate, Link } from 'react-router-dom';
-import { 
-  TrendingUp, 
-  Mail, 
-  ChevronLeft,
-  X,
-  Sun,
-  Moon
-} from 'lucide-react';
+import { useState } from 'react'
+import { useNavigate, Link } from 'react-router-dom'
+import { ChevronLeft, Mail } from 'lucide-react'
 import MotionButton from '../../../components/MotionButton'
-import { handleApiError } from '../../../utils/toast'
+import { showInfoToast } from '../../../utils/toast'
 import { ROUTES } from '../../../config/routes'
+import AuthLayout from '../components/AuthLayout'
 
 const ForgotPassword = ({ theme, toggleTheme }) => {
-  const navigate = useNavigate();
+  const [email, setEmail] = useState('')
+  const navigate = useNavigate()
 
   const handleSubmit = (e) => {
-    e.preventDefault();
-    // Handle password reset logic here
-    handleApiError('Kindly check with your admin for password reset.');
-    navigate(ROUTES.login);
-  };
+    e.preventDefault()
+    showInfoToast('Please contact your administrator to reset your password.')
+    navigate(ROUTES.login)
+  }
 
   return (
-    <div className="login-page-container">
-      {/* Theme Toggle Button */}
-      <MotionButton className="theme-toggle-btn" onClick={toggleTheme}>
-        {theme === 'light' ? <Moon size={20} /> : <Sun size={20} />}
-      </MotionButton>
-
-      <div className="login-bg-blur">
-        <div className="blur-circle primary"></div>
-        <div className="blur-circle accent"></div>
-      </div>
-
-      <div className="login-card-wrapper">
-        <div className="login-card">
-          <Link to={ROUTES.login} className="login-close-btn"><X size={18} /></Link>
-          
-          <div className="login-header">
-            <div className="login-logo">
-              <TrendingUp size={28} color="var(--primary)" />
-              <span>GoldFlow</span>
-            </div>
-            <h1>Reset Password</h1>
-            <p>Enter your email and we'll send you a link to reset your password.</p>
+    <AuthLayout
+      theme={theme}
+      toggleTheme={toggleTheme}
+      closeTo={ROUTES.login}
+      title="Reset Password"
+      subtitle="Enter your email to request a password reset from your administrator."
+    >
+      <form className="login-form" onSubmit={handleSubmit}>
+        <div className="login-input-group">
+          <div className="login-input-wrapper">
+            <Mail size={18} className="input-icon" />
+            <input
+              type="email"
+              placeholder="Email Address"
+              aria-label="Email Address"
+              autoComplete="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              required
+            />
           </div>
-
-          <form className="login-form" onSubmit={handleSubmit}>
-            <div className="login-input-group">
-              <div className="login-input-wrapper">
-                <Mail size={18} className="input-icon" />
-                <input type="email" placeholder="Email Address" required />
-              </div>
-            </div>
-
-            <MotionButton type="submit" className="login-submit-btn">
-              Send Reset Link
-            </MotionButton>
-
-            <div className="login-footer">
-              <Link to={ROUTES.login} className="signup-link" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem' }}>
-                <ChevronLeft size={16} />
-                Back to Sign In
-              </Link>
-            </div>
-          </form>
         </div>
-      </div>
-    </div>
-  );
-};
 
-export default ForgotPassword;
+        <MotionButton type="submit" className="login-submit-btn">
+          Request Password Reset
+        </MotionButton>
+
+        <div className="login-footer">
+          <Link
+            to={ROUTES.login}
+            className="signup-link"
+            style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem' }}
+          >
+            <ChevronLeft size={16} />
+            Back to Sign In
+          </Link>
+        </div>
+      </form>
+    </AuthLayout>
+  )
+}
+
+export default ForgotPassword

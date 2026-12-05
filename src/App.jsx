@@ -5,6 +5,7 @@ const AdminLogin = lazy(() => import('./features/auth/pages/AdminLogin'))
 const SignUp = lazy(() => import('./features/auth/pages/SignUp'))
 const ForgotPassword = lazy(() => import('./features/auth/pages/ForgotPassword'))
 import Layout from './components/Layout'
+import ErrorBoundary from './components/ErrorBoundary'
 const Dashboard = lazy(() => import('./features/dashboard/pages/Dashboard'))
 const Customer = lazy(() => import('./features/customers/pages/Customer'))
 const Invoice = lazy(() => import('./features/sales/pages/Invoice'))
@@ -32,19 +33,24 @@ function IdleSessionManager({ isLoggedIn, onLogout, timeoutMs = APP_CONFIG.idleS
   useEffect(() => {
     if (!isLoggedIn) return
 
-    const markActivity = () => {
+    let lastMarkedAt = 0
+    const markActivity = (force = false) => {
+      const now = Date.now()
+      if (!force && now - lastMarkedAt < 5000) return
+      lastMarkedAt = now
       markSessionActivity()
     }
 
-    markActivity()
+    markActivity(true)
 
     const events = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll']
+    const onUserActivity = () => markActivity(false)
     for (const eventName of events) {
-      window.addEventListener(eventName, markActivity, { passive: true })
+      window.addEventListener(eventName, onUserActivity, { passive: true })
     }
 
     const onVisibilityChange = () => {
-      if (!document.hidden) markActivity()
+      if (!document.hidden) markActivity(true)
     }
     document.addEventListener('visibilitychange', onVisibilityChange)
 
@@ -66,7 +72,7 @@ function IdleSessionManager({ isLoggedIn, onLogout, timeoutMs = APP_CONFIG.idleS
     return () => {
       window.clearInterval(intervalId)
       for (const eventName of events) {
-        window.removeEventListener(eventName, markActivity)
+        window.removeEventListener(eventName, onUserActivity)
       }
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
@@ -129,56 +135,60 @@ function App() {
 
   const withPageTransition = (element) => <PageTransition>{element}</PageTransition>
   const isAdmin = getAuthValue('userRole').toLowerCase() === ROLES.admin
+  const requireAuth = (element) => (isLoggedIn ? element : <Navigate to={ROUTES.login} replace />)
+  const requireAdmin = (element) => (!isLoggedIn ? <Navigate to={ROUTES.login} replace /> : isAdmin ? element : <Navigate to={ROUTES.dashboard} replace />)
+  const guestOnly = (element) => (isLoggedIn ? <Navigate to={ROUTES.dashboard} replace /> : withPageTransition(element))
 
   return (
-    <ToastProvider>
-      <BrowserRouter>
-        <IdleSessionManager isLoggedIn={isLoggedIn} onLogout={logout} />
-        <UnauthorizedSessionHandler onUnauthorized={handleUnauthorized} />
-        <Suspense fallback={<div role="status" style={{ padding: '1.5rem' }}>Loading...</div>}>
-        <Routes>
-        {/* Auth Routes */}
-        <Route
-          path={ROUTES.login}
-          element={
-            isLoggedIn
-              ? <Navigate to={ROUTES.dashboard} replace />
-              : withPageTransition(<Login setIsLoggedIn={setIsLoggedIn} theme={theme} toggleTheme={toggleTheme} />)
-          }
-        />
-        <Route
-          path={ROUTES.adminLogin}
-          element={
-            isLoggedIn
-              ? <Navigate to={ROUTES.dashboard} replace />
-              : withPageTransition(<AdminLogin setIsLoggedIn={setIsLoggedIn} theme={theme} toggleTheme={toggleTheme} />)
-          }
-        />
-        <Route path={ROUTES.signUp} element={withPageTransition(<SignUp theme={theme} toggleTheme={toggleTheme} />)} />
-        <Route path={ROUTES.forgotPassword} element={withPageTransition(<ForgotPassword theme={theme} toggleTheme={toggleTheme} />)} />
-        
-        {/* Protected Routes with Layout */}
-        <Route element={<Layout setIsLoggedIn={setIsLoggedIn} theme={theme} toggleTheme={toggleTheme} />}>
-          <Route index element={isLoggedIn ? <Navigate to={ROUTES.dashboard} replace /> : <Navigate to={ROUTES.login} replace />} />
-          <Route path={ROUTES.dashboard} element={isLoggedIn ? <Dashboard /> : <Navigate to={ROUTES.login} replace />} />
-          <Route path={ROUTES.customers} element={isLoggedIn ? <Customer /> : <Navigate to={ROUTES.login} replace />} />
-          <Route path={ROUTES.vendors} element={isLoggedIn ? <Vendor /> : <Navigate to={ROUTES.login} replace />} />
-          <Route path={ROUTES.invoices} element={isLoggedIn ? <Invoice /> : <Navigate to={ROUTES.login} replace />} />
-          <Route path={ROUTES.payments} element={isLoggedIn ? <Payment /> : <Navigate to={ROUTES.login} replace />} />
-          <Route path={ROUTES.purchaseInvoices} element={isLoggedIn ? <PurchaseInvoice /> : <Navigate to={ROUTES.login} replace />} />
-          <Route path={ROUTES.purchasePayments} element={isLoggedIn ? <PurchasePayment /> : <Navigate to={ROUTES.login} replace />} />
-          <Route path={ROUTES.reports} element={isLoggedIn ? <Reports /> : <Navigate to={ROUTES.login} replace />} />
-          <Route path={ROUTES.users} element={isLoggedIn ? <User /> : <Navigate to={ROUTES.login} replace />} />
-          <Route path={ROUTES.backups} element={isLoggedIn ? <Backup /> : <Navigate to={ROUTES.login} replace />} />
-          <Route path={ROUTES.products} element={isLoggedIn ? <Product /> : <Navigate to={ROUTES.login} replace />} />
-          <Route path={ROUTES.loadBalancing} element={!isLoggedIn ? <Navigate to={ROUTES.login} replace /> : isAdmin ? <LoadBalancing /> : <Navigate to={ROUTES.dashboard} replace />} />
-          <Route path={ROUTES.rateLimitActivities} element={!isLoggedIn ? <Navigate to={ROUTES.login} replace /> : isAdmin ? <RateLimitActivities /> : <Navigate to={ROUTES.dashboard} replace />} />
-          <Route path="*" element={<Navigate to={ROUTES.home} replace />} />
-        </Route>
-      </Routes>
-        </Suspense>
-    </BrowserRouter>
-    </ToastProvider>
+    <ErrorBoundary>
+      <ToastProvider theme={theme}>
+        <BrowserRouter>
+          <IdleSessionManager isLoggedIn={isLoggedIn} onLogout={logout} />
+          <UnauthorizedSessionHandler onUnauthorized={handleUnauthorized} />
+          <Suspense
+            fallback={
+              <div className="suspense-fallback" role="status" aria-live="polite">
+                <div className="suspense-spinner" />
+                <span>Loading GoldFlow...</span>
+              </div>
+            }
+          >
+          <Routes>
+          {/* Auth Routes */}
+          <Route
+            path={ROUTES.login}
+            element={guestOnly(<Login setIsLoggedIn={setIsLoggedIn} theme={theme} toggleTheme={toggleTheme} />)}
+          />
+          <Route
+            path={ROUTES.adminLogin}
+            element={guestOnly(<AdminLogin setIsLoggedIn={setIsLoggedIn} theme={theme} toggleTheme={toggleTheme} />)}
+          />
+          <Route path={ROUTES.signUp} element={guestOnly(<SignUp theme={theme} toggleTheme={toggleTheme} />)} />
+          <Route path={ROUTES.forgotPassword} element={guestOnly(<ForgotPassword theme={theme} toggleTheme={toggleTheme} />)} />
+          
+          {/* Protected Routes with Layout */}
+          <Route element={<Layout setIsLoggedIn={setIsLoggedIn} theme={theme} toggleTheme={toggleTheme} />}>
+            <Route index element={<Navigate to={isLoggedIn ? ROUTES.dashboard : ROUTES.login} replace />} />
+            <Route path={ROUTES.dashboard} element={requireAuth(<Dashboard />)} />
+            <Route path={ROUTES.customers} element={requireAuth(<Customer />)} />
+            <Route path={ROUTES.vendors} element={requireAuth(<Vendor />)} />
+            <Route path={ROUTES.invoices} element={requireAuth(<Invoice />)} />
+            <Route path={ROUTES.payments} element={requireAuth(<Payment />)} />
+            <Route path={ROUTES.purchaseInvoices} element={requireAuth(<PurchaseInvoice />)} />
+            <Route path={ROUTES.purchasePayments} element={requireAuth(<PurchasePayment />)} />
+            <Route path={ROUTES.reports} element={requireAuth(<Reports />)} />
+            <Route path={ROUTES.users} element={requireAuth(<User />)} />
+            <Route path={ROUTES.backups} element={requireAuth(<Backup />)} />
+            <Route path={ROUTES.products} element={requireAuth(<Product />)} />
+            <Route path={ROUTES.loadBalancing} element={requireAdmin(<LoadBalancing />)} />
+            <Route path={ROUTES.rateLimitActivities} element={requireAdmin(<RateLimitActivities />)} />
+            <Route path="*" element={<Navigate to={ROUTES.home} replace />} />
+          </Route>
+        </Routes>
+          </Suspense>
+        </BrowserRouter>
+      </ToastProvider>
+    </ErrorBoundary>
   )
 }
 

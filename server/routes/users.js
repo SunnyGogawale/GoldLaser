@@ -1,53 +1,18 @@
 const express = require('express')
-const jwt = require('jsonwebtoken')
 const bcrypt = require('bcryptjs')
 const router = express.Router()
 const User = require('../models/User')
 const { sendErrorResponse } = require('../utils/errorHandler')
-const LOGIN_HISTORY_MAX_RECORDS = 30
+const { requireAuth } = require('../middleware/auth')
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
-const getBearerToken = (req) => {
-  const header = req.headers.authorization || ''
-  const [type, token] = header.split(' ')
-  if (type !== 'Bearer' || !token) return null
-  return token
-}
-
-const requireAdmin = async (req, res, next) => {
-  try {
-    const token = getBearerToken(req)
-    if (!token) return res.status(401).json({ message: 'Unauthorized' })
-
-    const decoded = jwt.verify(token, process.env.JWT_SECRET)
-    const userId = decoded?.user?.id
-    if (!userId) return res.status(401).json({ message: 'Unauthorized' })
-
-    const user = await User.findById(userId)
-    const roll = String(user?.roll || user?.role || 'user').toLowerCase()
-    if (roll !== 'admin') return res.status(403).json({ message: 'Forbidden' })
-
-    req.auth = { userId: String(userId) }
+const requireAdmin = (req, res, next) =>
+  requireAuth(req, res, () => {
+    if (req.auth?.role !== 'admin') {
+      return res.status(403).json({ message: 'Forbidden' })
+    }
     return next()
-  } catch (err) {
-    return res.status(401).json({ message: 'Unauthorized' })
-  }
-}
-
-const requireAuth = async (req, res, next) => {
-  try {
-    const token = getBearerToken(req)
-    if (!token) return res.status(401).json({ message: 'Unauthorized' })
-
-    const decoded = jwt.verify(token, process.env.JWT_SECRET)
-    const userId = decoded?.user?.id
-    if (!userId) return res.status(401).json({ message: 'Unauthorized' })
-
-    req.auth = { userId: String(userId) }
-    return next()
-  } catch (err) {
-    return res.status(401).json({ message: 'Unauthorized' })
-  }
-}
+  })
 
 router.get('/me', requireAuth, async (req, res) => {
   try {
@@ -70,7 +35,7 @@ router.put('/me', requireAuth, async (req, res) => {
     const nextEmail = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : user.email
 
     if (!nextFullName) return res.status(400).json({ message: 'Full name is required' })
-    if (!nextEmail) return res.status(400).json({ message: 'Email is required' })
+    if (!nextEmail || !EMAIL_REGEX.test(nextEmail)) return res.status(400).json({ message: 'Valid email is required' })
 
     user.fullName = nextFullName
     user.email = nextEmail

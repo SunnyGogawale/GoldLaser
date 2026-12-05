@@ -11,6 +11,7 @@ const { ApiRegistry, instrumentApiRegistrations } = require('./utils/apiRegistry
 const { startSharedActivityStream, stopSharedActivityStream } = require('./utils/rateLimitTelemetry');
 const { requireApiAuth } = require('./middleware/auth');
 const { securityHeaders } = require('./middleware/securityHeaders');
+const { buildCorsOptions } = require('./config/corsOptions');
 
 const app = express();
 const REQUEST_BODY_LIMIT = '200mb';
@@ -22,7 +23,7 @@ instrumentApiRegistrations(app, apiRegistry);
 // Middleware
 app.disable('x-powered-by');
 app.use(securityHeaders);
-app.use(cors());
+app.use(cors(buildCorsOptions()));
 
 app.use((req, res, next) => {
   const originalJson = res.json.bind(res);
@@ -131,6 +132,9 @@ const connectToDatabase = async () => {
 };
 
 if (require.main === module) {
+  if (!process.env.JWT_SECRET) {
+    console.warn('WARNING: JWT_SECRET is not set. Authentication endpoints will reject requests.');
+  }
   const server = app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
   const shutdown = async (signal) => {
     console.log(`Received ${signal}; shutting down`);
