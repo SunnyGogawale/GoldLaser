@@ -1,0 +1,1 @@
+import{t as e}from"./jsx-runtime-BE_-AlP_.js";var t=e();function n({message:e=`No data is available.`}){return(0,t.jsx)(`div`,{className:`empty-data-card`,role:`status`,children:(0,t.jsx)(`div`,{className:`empty-data-card__title`,children:e})})}export{n as t};

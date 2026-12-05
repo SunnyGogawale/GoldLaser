@@ -134,7 +134,8 @@ test('CSV import endpoints bypass rate limiting while regular create endpoints r
   for (const originalUrl of [
     '/api/invoices/csv-import',
     '/api/payments/csv-import',
-    '/api/purchase-payments/csv-import'
+    '/api/purchase-payments/csv-import',
+    '/api/customers/csv-import'
   ]) {
     const res = response();
     await middleware(request({ method: 'POST', originalUrl }), res, () => { nextCalls += 1; });
@@ -153,5 +154,5 @@ test('CSV import endpoints bypass rate limiting while regular create endpoints r
   const thirdResponse = response();
   await middleware(regularCreate, thirdResponse, () => { nextCalls += 1; });
   assert.equal(thirdResponse.statusCode, 429);
-  assert.equal(nextCalls, 5);
+  assert.equal(nextCalls, 6);
 });

@@ -44,7 +44,8 @@ const getRequestPath = (req) => String(req.originalUrl || req.url || '/').split(
 const CSV_IMPORT_ENDPOINTS = new Set([
   '/api/invoices/csv-import',
   '/api/payments/csv-import',
-  '/api/purchase-payments/csv-import'
+  '/api/purchase-payments/csv-import',
+  '/api/customers/csv-import'
 ]);
 
 const normalizeEndpoint = (requestPath) => requestPath

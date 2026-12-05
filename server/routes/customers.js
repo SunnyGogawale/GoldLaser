@@ -432,16 +432,21 @@ router.get('/:id', async (req, res) => {
 });
 
 // Add a new customer
-router.post('/', async (req, res) => {
+router.post(['/', '/csv-import'], async (req, res) => {
   try {
+    const preserveCsvValues = req.path === '/csv-import';
     let generatedId = req.body.id;
     
     if (!generatedId) {
       generatedId = await getNextCustomerId();
     }
 
-    const customerName = (req.body.customerName || '').trim();
-    const companyName = (req.body.companyName || '').trim();
+    const customerName = preserveCsvValues
+      ? String(req.body.customerName || '')
+      : String(req.body.customerName || '').trim();
+    const companyName = preserveCsvValues
+      ? String(req.body.companyName || '')
+      : String(req.body.companyName || '').trim();
 
     const authUser = await getAuthUserInfo(req);
 

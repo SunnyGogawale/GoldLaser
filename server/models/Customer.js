@@ -51,7 +51,7 @@ const customerSchema = new mongoose.Schema({
   },
   contactNumber: {
     type: String,
-    required: true
+    default: ''
   },
   alternateNumber: {
     type: String,

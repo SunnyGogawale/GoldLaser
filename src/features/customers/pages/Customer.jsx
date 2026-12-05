@@ -1,11 +1,12 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { Save, RotateCcw, Trash2, Edit2, X, Search, Eye, MoreVertical, FileText } from 'lucide-react'
+import { Save, RotateCcw, Trash2, Edit2, X, Search, Eye, MoreVertical, FileText, UploadCloud } from 'lucide-react'
 import EmptyDataCard from '../../../components/EmptyDataCard'
 import { LoadingSkeleton, SkeletonCardList, SkeletonShape, SkeletonTable } from '../../../components/SkeletonUI'
 import { getAuthToken, getAuthValue } from '../../../utils/authStorage'
 import { apiFetch as fetch } from '../../../utils/authStorage'
 import { API_BASE_URL } from '../../../config/urls'
 import { API_ENDPOINTS } from '../../../config/api-endpoints'
+import { parseCsvData, normalizeCsvHeader } from '../../../utils/csvParser'
 import { PAGINATION } from '../../../config/dimensions'
 import { readJsonResponse, refreshCompanySettings } from '../../../utils/api'
 import MotionButton from '../../../components/MotionButton'
@@ -21,6 +22,17 @@ import CustomerMobile from '../../../../Mobile/src/pages/Customers/CustomerMobil
 const API_URL = `${API_BASE_URL}${API_ENDPOINTS.customers}`
 
 const CUSTOM_FIELDS_API_URL = `${API_BASE_URL}${API_ENDPOINTS.customerCustomFields}`
+const CSV_IMPORT_MAX_SIZE_BYTES = 5 * 1024 * 1024
+const CUSTOMER_CSV_FIELDS = [
+  { field: 'customerName', label: 'Customer Name', required: true, aliases: ['customer details'] },
+  { field: 'companyName', label: 'Company Name', required: false, aliases: ['company name', 'customer details'] },
+  { field: 'contactNumber', label: 'Contact Number', required: false, aliases: ['number'] },
+  { field: 'alternateNumber', label: 'Alternate Number', required: false, aliases: ['alternate', 'number'] },
+  { field: 'email', label: 'Email', required: false, aliases: ['email'] },
+  { field: 'note', label: 'Note', required: false, aliases: ['note'] },
+  { field: 'address', label: 'Address', required: false, aliases: ['address'] },
+  { field: 'shippingAddress', label: 'Shipping Address', required: false, aliases: ['shipping address', 'address'] }
+]
 
 function Customer() {
   // Responsive state
@@ -75,6 +87,15 @@ function Customer() {
   // Edit mode state
   const [editingCustomerId, setEditingCustomerId] = useState(null)
   const [formOpen, setFormOpen] = useState(false)
+  const [csvImportOpen, setCsvImportOpen] = useState(false)
+  const [csvImporting, setCsvImporting] = useState(false)
+  const [csvImportError, setCsvImportError] = useState('')
+  const [csvImportResult, setCsvImportResult] = useState(null)
+  const [csvImportFileName, setCsvImportFileName] = useState('')
+  const [csvHeaders, setCsvHeaders] = useState([])
+  const [csvDataRows, setCsvDataRows] = useState([])
+  const [csvFieldMapping, setCsvFieldMapping] = useState({})
+  const csvImportInputRef = useRef(null)
 
   // Customers list state
   const [customers, setCustomers] = useState([])
@@ -531,7 +552,7 @@ function Customer() {
         showSuccessToast('Customer updated successfully!');
       } else {
         // Add new customer to list
-        const response = await fetch(API_URL, {
+        const response = await fetch(`${API_URL}/csv-import`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -583,6 +604,167 @@ function Customer() {
       setLoading(false);
     }
   };
+
+  const openCsvImportModal = () => {
+    setCsvImportOpen(true)
+    setCsvImportError('')
+    setCsvImportResult(null)
+    setCsvImportFileName('')
+    setCsvHeaders([])
+    setCsvDataRows([])
+    setCsvFieldMapping({})
+  }
+
+  const closeCsvImportModal = () => {
+    if (csvImporting) return
+    setCsvImportOpen(false)
+    setCsvImportError('')
+    setCsvImportResult(null)
+    setCsvImportFileName('')
+    setCsvHeaders([])
+    setCsvDataRows([])
+    setCsvFieldMapping({})
+    if (csvImportInputRef.current) csvImportInputRef.current.value = ''
+  }
+
+  const handleCsvFileSelection = async (event) => {
+    const selectedFile = event.target.files?.[0]
+    if (!selectedFile) return
+
+    setCsvImportError('')
+    setCsvImportResult(null)
+    if (!selectedFile.name.toLowerCase().endsWith('.csv')) {
+      setCsvImportError('Only .csv files are allowed.')
+      setCsvImportFileName('')
+      setCsvHeaders([])
+      setCsvDataRows([])
+      setCsvFieldMapping({})
+      event.target.value = ''
+      return
+    }
+
+    if (selectedFile.size > CSV_IMPORT_MAX_SIZE_BYTES) {
+      setCsvImportError('CSV file must be 5 MB or smaller.')
+      setCsvImportFileName('')
+      setCsvHeaders([])
+      setCsvDataRows([])
+      setCsvFieldMapping({})
+      event.target.value = ''
+      return
+    }
+
+    try {
+      setCsvImporting(true)
+      const parsedData = parseCsvData(await selectedFile.text())
+      if (!parsedData.headers.length || !parsedData.dataRows.length) {
+        throw new Error('The selected file must include a header row and at least one customer.')
+      }
+
+      const suggestedMapping = Object.fromEntries(
+        CUSTOMER_CSV_FIELDS.map(({ field, aliases }) => {
+          const matchingColumnIndex = aliases
+            .map((alias) => parsedData.headers.findIndex((header) => normalizeCsvHeader(header) === normalizeCsvHeader(alias)))
+            .find((columnIndex) => columnIndex >= 0)
+          return [field, matchingColumnIndex >= 0 ? String(matchingColumnIndex) : '']
+        })
+      )
+      setCsvImportFileName(selectedFile.name)
+      setCsvHeaders(parsedData.headers)
+      setCsvDataRows(parsedData.dataRows)
+      setCsvFieldMapping(suggestedMapping)
+    } catch (error) {
+      setCsvImportError(error.message || 'Unable to read the selected CSV file.')
+      setCsvImportFileName('')
+      setCsvHeaders([])
+      setCsvDataRows([])
+      setCsvFieldMapping({})
+      event.target.value = ''
+    } finally {
+      setCsvImporting(false)
+    }
+  }
+
+  const handleCsvImportSubmit = async () => {
+    if (!csvDataRows.length) {
+      setCsvImportError('Please choose a CSV file first.')
+      return
+    }
+
+    const mappedFields = CUSTOMER_CSV_FIELDS
+      .filter(({ field }) => csvFieldMapping[field] !== undefined && csvFieldMapping[field] !== '')
+      .map(({ field }) => [field, Number(csvFieldMapping[field])])
+    if (!csvMappingIsValid) {
+      setCsvImportError('Map Customer Name to a CSV column before importing.')
+      return
+    }
+
+    const headersByField = Object.fromEntries(mappedFields)
+    const customFieldIndexes = customFieldNames
+      .map((fieldName) => ({
+        fieldName,
+        index: csvHeaders.findIndex((header) => normalizeCsvHeader(header) === normalizeCsvHeader(fieldName))
+      }))
+      .filter(({ index }) => index >= 0)
+
+    setCsvImporting(true)
+    setCsvImportError('')
+    const result = { totalRows: csvDataRows.length, imported: 0, failedRows: [] }
+    try {
+      for (let index = 0; index < csvDataRows.length; index += 1) {
+        const row = csvDataRows[index]
+        const customer = Object.fromEntries(
+          Object.entries(headersByField)
+            .filter(([, columnIndex]) => columnIndex >= 0)
+            .map(([field, columnIndex]) => [field, String(row[columnIndex] ?? '')])
+        )
+        customer.customFields = Object.fromEntries(
+          customFieldIndexes.map(({ fieldName, index: columnIndex }) => [fieldName, String(row[columnIndex] ?? '')])
+        )
+
+        if (!customer.customerName.trim()) {
+          result.failedRows.push({ rowNumber: index + 2, reason: 'Customer Name is blank.' })
+          continue
+        }
+
+        try {
+          const response = await fetch(`${API_URL}/csv-import`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(customer)
+          })
+          await readJsonResponse(response, 'Error importing customer')
+          result.imported += 1
+        } catch (error) {
+          result.failedRows.push({ rowNumber: index + 2, reason: error.message || 'Unable to import this customer.' })
+        }
+      }
+
+      setCsvImportResult(result)
+      const summary = `CSV rows: ${result.totalRows}; imported: ${result.imported}; failed: ${result.failedRows.length}.`
+      if (result.failedRows.length > 0) showErrorToast(summary)
+      else showSuccessToast(summary)
+      if (result.imported > 0) await fetchCustomers(1, searchQuery, sortColumn, sortOrder)
+    } catch (error) {
+      setCsvImportError(error.message || 'Unable to import the CSV file.')
+    } finally {
+      setCsvImporting(false)
+    }
+  }
+
+  const mappedCsvColumnIndexes = CUSTOMER_CSV_FIELDS
+    .filter(({ field }) => csvFieldMapping[field] !== undefined && csvFieldMapping[field] !== '')
+    .map(({ field }) => Number(csvFieldMapping[field]))
+  const csvMappingIsValid = CUSTOMER_CSV_FIELDS
+    .filter(({ required }) => required)
+    .every(({ field }) => csvFieldMapping[field] !== undefined && csvFieldMapping[field] !== '') &&
+    mappedCsvColumnIndexes.every((columnIndex) => Number.isInteger(columnIndex) && columnIndex >= 0 && columnIndex < csvHeaders.length)
+  const customerNameColumnIndex = Number(csvFieldMapping.customerName)
+  const blankCustomerNameRows = csvMappingIsValid
+    ? csvDataRows.reduce((rowIndexes, row, index) => {
+      if (!String(row[customerNameColumnIndex] ?? '').trim()) rowIndexes.push(index)
+      return rowIndexes
+    }, [])
+    : []
 
   const openCreateCustomer = async () => {
     if (loading) return
@@ -896,7 +1078,25 @@ function Customer() {
 
   return (
     <div className="dashboard-content customer-page-content" style={{ padding: '1rem' }}>
-      <div className="customer-desktop-add" style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 0 }}>
+      <div className="customer-desktop-add" style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 0, gap: '0.75rem', flexWrap: 'wrap' }}>
+        <MotionButton
+          type="button"
+          onClick={openCsvImportModal}
+          disabled={loading || csvImporting}
+          style={{
+            padding: '0.5rem 1rem',
+            background: 'var(--bg-main)',
+            color: 'var(--text-header)',
+            border: '1px solid var(--border)',
+            borderRadius: '8px',
+            fontSize: '0.9375rem',
+            fontWeight: 700,
+            cursor: loading || csvImporting ? 'not-allowed' : 'pointer',
+            opacity: loading || csvImporting ? 0.7 : 1
+          }}
+        >
+          Upload CSV
+        </MotionButton>
         <MotionButton
           type="button"
           onClick={openCreateCustomer}
@@ -917,6 +1117,233 @@ function Customer() {
           Add Customer
         </MotionButton>
       </div>
+
+      {csvImportOpen && (
+        <ActionMenuPortal>
+          <div
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(0,0,0,0.55)',
+              zIndex: 9999,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '1rem'
+            }}
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) closeCsvImportModal()
+            }}
+          >
+            <div className="card" style={{ width: 'min(720px, 96vw)', maxHeight: '88vh', overflow: 'auto', padding: '1.5rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', gap: '0.75rem' }}>
+                <h2 style={{ margin: 0, color: 'var(--text-header)', fontSize: '1.2rem' }}>Upload Customers CSV</h2>
+                <MotionButton
+                  type="button"
+                  onClick={closeCsvImportModal}
+                  disabled={csvImporting}
+                  aria-label="Close CSV import"
+                  style={{
+                    padding: '0.4rem 0.75rem',
+                    background: 'var(--bg-main)',
+                    color: 'var(--text-header)',
+                    border: '1px solid var(--border)',
+                    borderRadius: '8px',
+                    cursor: csvImporting ? 'not-allowed' : 'pointer'
+                  }}
+                >
+                  <X size={16} />
+                </MotionButton>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                <div style={{ border: '1px solid var(--border)', borderRadius: '12px', padding: '1rem', background: 'var(--bg-main)' }}>
+                  <div style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--text-header)', marginBottom: '0.45rem' }}>
+                    Choose a CSV file (5 MB maximum)
+                  </div>
+                  <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.75rem' }}>
+                    Map Customer Name to a CSV column. All other fields are optional; customer IDs are generated automatically.
+                  </div>
+                  <input
+                    ref={csvImportInputRef}
+                    type="file"
+                    accept=".csv,text/csv"
+                    onChange={handleCsvFileSelection}
+                    style={{ display: 'none' }}
+                  />
+                  <MotionButton
+                    type="button"
+                    onClick={() => csvImportInputRef.current?.click()}
+                    disabled={csvImporting || Boolean(csvImportResult)}
+                    style={{
+                      padding: '0.6rem 1rem',
+                      background: 'var(--primary)',
+                      color: 'white',
+                      border: 'none',
+                      borderRadius: '8px',
+                      fontWeight: 700,
+                      cursor: csvImporting || csvImportResult ? 'not-allowed' : 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.4rem',
+                      opacity: csvImporting || csvImportResult ? 0.7 : 1
+                    }}
+                  >
+                    <UploadCloud size={16} />
+                    Choose CSV File
+                  </MotionButton>
+                  <div style={{ marginTop: '0.75rem', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                    {csvImportFileName ? `Selected file: ${csvImportFileName} (${csvDataRows.length} customer row(s))` : 'No file selected yet.'}
+                  </div>
+                  {csvImportError && (
+                    <div role="alert" style={{ marginTop: '0.5rem', color: 'var(--danger)', fontSize: '0.8rem', fontWeight: 600 }}>
+                      {csvImportError}
+                    </div>
+                  )}
+                  {csvImportResult && (
+                    <div role="status" style={{ marginTop: '0.6rem', padding: '0.7rem', border: '1px solid var(--border)', borderRadius: 8, fontSize: '0.82rem' }}>
+                      <div>Total CSV records: {csvImportResult.totalRows} · Successfully imported: {csvImportResult.imported} · Failed or skipped: {csvImportResult.failedRows.length}</div>
+                      {csvImportResult.failedRows.length > 0 && (
+                        <ul style={{ margin: '0.4rem 0 0', paddingLeft: '1.2rem', color: 'var(--danger)' }}>
+                          {csvImportResult.failedRows.map(({ rowNumber, reason }) => <li key={`${rowNumber}-${reason}`}>Row {rowNumber}: {reason}</li>)}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {csvHeaders.length > 0 && (
+                  <div style={{ border: '1px solid var(--border)', borderRadius: '10px', padding: '1rem' }}>
+                    <h3 style={{ margin: '0 0 0.75rem', color: 'var(--text-header)', fontSize: '1rem' }}>Column Mapping</h3>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem' }}>
+                      {CUSTOMER_CSV_FIELDS.map(({ field, label, required }) => (
+                        <label key={field} style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', color: 'var(--text-main)', fontSize: '0.85rem', fontWeight: 600 }}>
+                          <span>{label}{required ? ' *' : ''}</span>
+                          <select
+                            value={csvFieldMapping[field] ?? ''}
+                            onChange={(event) => {
+                              setCsvFieldMapping((current) => ({ ...current, [field]: event.target.value }))
+                              setCsvImportError('')
+                            }}
+                            disabled={csvImporting || Boolean(csvImportResult)}
+                            aria-label={`CSV column for ${label}${required ? ' (required)' : ''}`}
+                            style={{ padding: '0.55rem 0.65rem', border: '1px solid var(--border)', borderRadius: '8px', background: 'var(--bg-main)', color: 'var(--text-main)', font: 'inherit' }}
+                          >
+                            <option value="">Not Mapped</option>
+                            {csvHeaders.map((header, columnIndex) => {
+                              const columnValue = String(columnIndex)
+                              return (
+                                <option key={`mapping-${columnIndex}`} value={columnValue}>
+                                  {header || `Column ${columnIndex + 1}`} (Column {columnIndex + 1})
+                                </option>
+                              )
+                            })}
+                          </select>
+                        </label>
+                      ))}
+                    </div>
+                    <div style={{ marginTop: '0.65rem', color: csvMappingIsValid ? 'var(--text-muted)' : 'var(--danger)', fontSize: '0.8rem' }}>
+                      Customer Name is required. CSV columns can be mapped to more than one field.
+                    </div>
+                  </div>
+                )}
+
+                {csvHeaders.length > 0 && (
+                  <div style={{ border: '1px solid var(--border)', borderRadius: '10px', overflow: 'hidden' }}>
+                    <div style={{ padding: '0.75rem 0.9rem', background: 'var(--bg-main)', fontWeight: 700, color: 'var(--text-header)' }}>
+                      Data Preview ({csvDataRows.length} records)
+                    </div>
+                    {csvMappingIsValid && blankCustomerNameRows.length > 0 && (
+                      <div role="status" style={{ padding: '0.65rem 0.9rem', color: 'var(--danger)', background: 'rgba(220, 38, 38, 0.08)', fontSize: '0.82rem' }}>
+                        {blankCustomerNameRows.length} record(s) with a blank Customer Name are highlighted and will be skipped.
+                      </div>
+                    )}
+                    <div style={{ overflowX: 'auto', maxHeight: '22rem', overflowY: 'auto' }}>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem' }}>
+                        <thead>
+                          <tr style={{ position: 'sticky', top: 0, background: 'var(--bg-main)', zIndex: 1 }}>
+                            <th style={{ padding: '0.45rem 0.6rem', borderBottom: '1px solid var(--border)', textAlign: 'left', whiteSpace: 'nowrap' }}>CSV Row</th>
+                            {CUSTOMER_CSV_FIELDS.map(({ field, label }) => (
+                              <th key={`csv-header-${field}`} style={{ padding: '0.45rem 0.6rem', borderBottom: '1px solid var(--border)', textAlign: 'left', whiteSpace: 'nowrap' }}>
+                                {label}{csvFieldMapping[field] !== undefined && csvFieldMapping[field] !== '' ? ` · ${csvHeaders[Number(csvFieldMapping[field])] || `Column ${Number(csvFieldMapping[field]) + 1}`}` : ''}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {csvDataRows.map((row, rowIndex) => {
+                            const isBlankCustomerName = csvMappingIsValid && !String(row[customerNameColumnIndex] ?? '').trim()
+                            return (
+                              <tr
+                                key={`csv-row-${rowIndex}`}
+                                aria-label={isBlankCustomerName ? `CSV row ${rowIndex + 2} skipped: Customer Name is blank` : `CSV row ${rowIndex + 2}`}
+                                style={{
+                                  borderTop: '1px solid var(--border)',
+                                  background: isBlankCustomerName ? 'rgba(220, 38, 38, 0.1)' : 'transparent',
+                                  color: isBlankCustomerName ? 'var(--danger)' : 'var(--text-main)'
+                                }}
+                              >
+                                <td style={{ padding: '0.45rem 0.6rem', whiteSpace: 'nowrap' }}>
+                                  {rowIndex + 2}{isBlankCustomerName ? ' · Name required' : ''}
+                                </td>
+                                {CUSTOMER_CSV_FIELDS.map(({ field }) => {
+                                  const columnIndex = Number(csvFieldMapping[field])
+                                  const isMapped = csvFieldMapping[field] !== undefined && csvFieldMapping[field] !== ''
+                                  return (
+                                    <td key={`csv-cell-${rowIndex}-${field}`} style={{ padding: '0.45rem 0.6rem', whiteSpace: 'pre-wrap' }}>
+                                      {isMapped ? String(row[columnIndex] ?? '') : ''}
+                                    </td>
+                                  )
+                                })}
+                              </tr>
+                            )
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1rem' }}>
+                <MotionButton
+                  type="button"
+                  onClick={closeCsvImportModal}
+                  disabled={csvImporting}
+                  style={{
+                    padding: '0.55rem 1rem',
+                    background: 'var(--bg-main)',
+                    color: 'var(--text-header)',
+                    border: '1px solid var(--border)',
+                    borderRadius: '8px',
+                    fontWeight: 700,
+                    cursor: csvImporting ? 'not-allowed' : 'pointer'
+                  }}
+                >
+                  Cancel
+                </MotionButton>
+                <MotionButton
+                  type="button"
+                  onClick={handleCsvImportSubmit}
+                  disabled={csvImporting || !csvImportFileName || !csvMappingIsValid || Boolean(csvImportResult)}
+                  style={{
+                    padding: '0.55rem 1rem',
+                    background: 'var(--primary)',
+                    color: 'white',
+                    border: 'none',
+                    borderRadius: '8px',
+                    fontWeight: 700,
+                    cursor: csvImporting || !csvImportFileName || !csvMappingIsValid || csvImportResult ? 'not-allowed' : 'pointer',
+                    opacity: csvImporting || !csvImportFileName || !csvMappingIsValid || csvImportResult ? 0.7 : 1
+                  }}
+                >
+                  {csvImporting ? 'Importing...' : csvImportResult ? 'Import complete' : 'Import Customers'}
+                </MotionButton>
+              </div>
+            </div>
+          </div>
+        </ActionMenuPortal>
+      )}
 
       {isMobile && (
         <CustomerMobile
