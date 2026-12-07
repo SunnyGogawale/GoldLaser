@@ -4,6 +4,8 @@ const SaleInvoice = require('../models/SaleInvoice');
 const SalePayment = require('../models/SalePayment');
 const PurchaseInvoice = require('../models/PurchaseInvoice');
 const PurchasePayment = require('../models/PurchasePayment');
+const Customer = require('../models/Customer');
+const DashboardCustomerOverviewCache = require('../models/DashboardCustomerOverviewCache');
 const LoadBalancingActivity = require('../models/LoadBalancingActivity');
 const RateLimitActivity = require('../models/RateLimitActivity');
 const RateLimitBucket = require('../models/RateLimitBucket');
@@ -26,6 +28,28 @@ test('legacy statement queries have partial indexes matching their date sort', (
 
     assert.ok(index, `${model.modelName} should index ${clientField} with ${dateField}`);
   }
+});
+
+test('dashboard customer overview lookups have modern and legacy client indexes', () => {
+  assert.ok(Customer.schema.indexes().some(([keys]) => keys.createdAt === -1));
+  for (const model of [SaleInvoice, SalePayment]) {
+    const indexes = model.schema.indexes();
+    assert.ok(indexes.some(([keys]) => keys.clientId === 1 && keys.clientType === 1));
+    assert.ok(indexes.some(([keys, options]) => (
+      keys.customerId === 1 &&
+      options.partialFilterExpression?.customerId?.$exists === true
+    )));
+  }
+});
+
+test('dashboard customer overview cache has unique version keys and TTL cleanup', () => {
+  const indexes = DashboardCustomerOverviewCache.schema.indexes();
+  assert.ok(indexes.some(([keys, options]) => (
+    keys.key === 1 && keys.epoch === 1 && options.unique === true
+  )));
+  assert.ok(indexes.some(([keys, options]) => (
+    keys.expiresAt === 1 && options.expireAfterSeconds === 0
+  )));
 });
 
 test('load-balancing activity indexes include bounded retention and server snapshot uniqueness', () => {

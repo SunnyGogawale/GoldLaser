@@ -41,3 +41,14 @@ Feature-specific labels, CSS values, responsive media-query values, inline
 styles, and one-off dimensions remain local when extracting them would add
 indirection without providing a shared value or risk changing the existing
 appearance or behavior.
+
+## Dashboard customer overview
+
+`/api/dashboard/customer-overview` uses a shared MongoDB cache with a 1-second
+default TTL. Set `DASHBOARD_CUSTOMER_OVERVIEW_CACHE_TTL_MS` to change it (0
+disables caching; the maximum is 30 seconds). Cache keys include the authenticated
+user, session, role, limit, and search term. API writes to customers, sales
+invoices, or sales payments, plus backup restores, advance the shared cache epoch
+before and after the write so data changed in another server instance is not
+reused. Direct database changes that bypass these API paths become visible when
+the entry expires.

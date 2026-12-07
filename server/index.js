@@ -10,6 +10,8 @@ const { parseTrustProxySetting } = require('./config/trustProxy');
 const { ApiRegistry, instrumentApiRegistrations } = require('./utils/apiRegistry');
 const { startSharedActivityStream, stopSharedActivityStream } = require('./utils/rateLimitTelemetry');
 const { requireApiAuth } = require('./middleware/auth');
+const { createDashboardCacheInvalidationMiddleware } = require('./middleware/dashboardCacheInvalidation');
+const { dashboardCustomerOverviewCache } = require('./utils/dashboardCustomerOverviewCache');
 const { securityHeaders } = require('./middleware/securityHeaders');
 const { buildCorsOptions } = require('./config/corsOptions');
 
@@ -53,6 +55,7 @@ app.use(express.urlencoded({ extended: true, limit: REQUEST_BODY_LIMIT }));
 // Routes
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api', requireApiAuth);
+app.use('/api', createDashboardCacheInvalidationMiddleware({ cache: dashboardCustomerOverviewCache }));
 app.use('/api/company-settings', require('./routes/companySettings'));
 app.use('/api/customers', require('./routes/customers'));
 app.use('/api/customer-custom-fields', require('./routes/customerCustomFields'));
@@ -113,7 +116,17 @@ const connectToDatabase = async () => {
   if (cached.conn) return cached.conn;
   if (!cached.promise) {
     cached.promise = mongoose.connect(MONGODB_URI, buildMongoConnectionOptions())
-      .then((connection) => {
+      .then(async (connection) => {
+        try {
+          await Promise.all([
+            require('./models/DashboardCustomerOverviewCache').createIndexes(),
+            require('./models/DashboardCacheEpoch').createIndexes()
+          ]);
+          global._dashboardCustomerOverviewCacheDisabled = false;
+        } catch (error) {
+          global._dashboardCustomerOverviewCacheDisabled = true;
+          console.warn('Dashboard cache indexes could not be initialized', error.name || 'Error');
+        }
         cached.conn = connection;
         cached.retryCount = 0;
         attachMongoMonitoring(mongoose.connection, buildMongoConnectionOptions());
