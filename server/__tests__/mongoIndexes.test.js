@@ -39,6 +39,19 @@ test('load-balancing activity indexes include bounded retention and server snaps
   )));
 });
 
+test('invoice and payment list sort indexes cover direct sortable columns', () => {
+  for (const model of [SaleInvoice, PurchaseInvoice]) {
+    assert.ok(model.schema.indexes().some(([keys]) => (
+      keys.totalAmount === 1 && keys.invoiceDate === 1 && keys.createdAt === 1
+    )));
+  }
+  for (const model of [SalePayment, PurchasePayment]) {
+    assert.ok(model.schema.indexes().some(([keys]) => (
+      keys.description === 1 && keys.paymentDate === 1 && keys.createdAt === 1
+    )));
+  }
+});
+
 test('rate-limit activity indexes support retention, history filters, and grouped violation updates', () => {
   const activityIndexes = RateLimitActivity.schema.indexes();
   const bucketIndexes = RateLimitBucket.schema.indexes();

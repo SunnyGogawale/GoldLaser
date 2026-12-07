@@ -396,9 +396,29 @@ router.get('/', async (req, res) => {
     const sortColumn = req.query.sortColumn || 'paymentDate';
     const sortOrder = req.query.sortOrder === 'asc' ? 1 : -1;
 
-    // First fetch all payments without pagination
-    let payments = await Payment.find()
-      .sort({ paymentDate: -1, createdAt: -1, _id: -1 });
+    let total = 0;
+    let payments;
+    const directPaymentSorts = ['paymentDate', 'paymentNumber', 'description'];
+    const dbPaginated = !search && directPaymentSorts.includes(sortColumn);
+    const paymentDbSort = sortColumn === 'paymentNumber'
+      ? { paymentNumber: sortOrder, _id: sortOrder }
+      : sortColumn === 'description'
+        ? { description: sortOrder, paymentDate: sortOrder, createdAt: sortOrder, _id: sortOrder }
+        : { paymentDate: sortOrder, createdAt: sortOrder, _id: sortOrder };
+    if (dbPaginated) {
+      [payments, total] = await Promise.all([
+        Payment.find()
+          .sort(paymentDbSort)
+          .skip(skip)
+          .limit(limit)
+          .lean(),
+        Payment.countDocuments()
+      ]);
+    } else {
+      payments = await Payment.find()
+        .sort({ paymentDate: -1, createdAt: -1, _id: -1 })
+        .lean();
+    }
 
     // Fetch customers and vendors
     const customerIds = payments.filter(p => p.clientType === 'Customer').map(p => p.clientId);
@@ -421,7 +441,7 @@ router.get('/', async (req, res) => {
 
     // Attach client data as vendorId (same as sale/purchase invoices)
     const paymentsWithClients = payments.map((p) => {
-      const pObj = p.toObject();
+      const pObj = p.toObject ? p.toObject() : p;
       if (pObj.clientType === 'Customer') {
         pObj.vendorId = customerMap.get(pObj.clientId?.toString()) || null;
       } else {
@@ -513,10 +533,10 @@ router.get('/', async (req, res) => {
     });
 
     // Get total count
-    const total = search ? filteredPayments.length : await Payment.countDocuments();
+    if (!dbPaginated) total = filteredPayments.length;
 
-    // Apply pagination after filtering and sorting
-    const paginatedPayments = filteredPayments.slice(skip, skip + limit);
+    // Computed or text-derived sorting is paginated after in-memory processing; direct sorts use MongoDB pagination.
+    const paginatedPayments = dbPaginated ? filteredPayments : filteredPayments.slice(skip, skip + limit);
 
     // Fetch user data for createdBy
     const userIds = paginatedPayments.map(p => p.createdBy).filter(Boolean);

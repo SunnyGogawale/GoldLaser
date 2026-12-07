@@ -10,6 +10,7 @@ const PurchasePayment = require('../models/PurchasePayment');
 const User = require('../models/User');
 const { requireAdmin: requireActiveAdmin } = require('../middleware/adminAuth');
 const { sendErrorResponse } = require('../utils/errorHandler');
+const { getCustomerOutstandingBalances } = require('../utils/outstandingBalances');
 
 async function getCustomerOutstanding(customerId) {
   try {
@@ -221,15 +222,24 @@ router.get('/', async (req, res) => {
           .skip(skip)
           .limit(limit);
 
-    // Calculate outstanding for each customer
-    let customersWithOutstanding = await Promise.all(
-      customers.map(async (customer) => {
-        const customerObj = customer.toObject();
-        customerObj.outstanding = await getCustomerOutstanding(customer._id);
-        customerObj.customFields = customer.customFields || {};
-        return customerObj;
-      })
-    );
+    // Calculate outstanding balances in four batched aggregations instead of 4*N queries.
+    const outstandingBalances = await getCustomerOutstandingBalances({
+      customerIds: customers.map((customer) => customer._id),
+      SaleInvoice,
+      SalePayment,
+      PurchaseInvoice,
+      PurchasePayment
+    });
+    let customersWithOutstanding = customers.map((customer) => {
+      const customerObj = customer.toObject();
+      customerObj.outstanding = outstandingBalances.get(customer._id.toString()) || {
+        outstanding: 0,
+        receivableAmount: 0,
+        payableAmount: 0
+      };
+      customerObj.customFields = customer.customFields || {};
+      return customerObj;
+    });
 
     // If sorting by outstanding, do it client-side after calculation
     if (sortColumn === 'outstanding') {

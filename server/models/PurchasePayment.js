@@ -145,6 +145,7 @@ const paymentSchema = new mongoose.Schema({
 // Speeds payment ledgers, pending-balance calculations, and allocation lookups.
 paymentSchema.index({ clientId: 1, clientType: 1, paymentDate: 1, createdAt: 1 });
 paymentSchema.index({ paymentDate: 1, createdAt: 1 });
+paymentSchema.index({ description: 1, paymentDate: 1, createdAt: 1 });
 paymentSchema.index({ 'allocations.invoiceId': 1 });
 paymentSchema.index(
   { vendorId: 1, paymentDate: 1, createdAt: 1 },

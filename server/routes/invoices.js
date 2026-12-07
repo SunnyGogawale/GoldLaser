@@ -240,9 +240,29 @@ router.get('/', async (req, res) => {
     const sortColumn = req.query.sortColumn || 'invoiceDate';
     const sortOrder = req.query.sortOrder === 'asc' ? 1 : -1;
 
-    // First fetch all invoices without pagination (since we need to sort after attaching clients)
-    let invoices = await Invoice.find()
-      .sort({ invoiceDate: -1, createdAt: -1, _id: -1 });
+    let total = 0;
+    let invoices;
+    const directInvoiceSorts = ['invoiceDate', 'invoiceNumber', 'totalAmount'];
+    const dbPaginated = !search && directInvoiceSorts.includes(sortColumn);
+    const invoiceDbSort = sortColumn === 'invoiceNumber'
+      ? { invoiceNumber: sortOrder, _id: sortOrder }
+      : sortColumn === 'totalAmount'
+        ? { totalAmount: sortOrder, invoiceDate: sortOrder, createdAt: sortOrder, _id: sortOrder }
+        : { invoiceDate: sortOrder, createdAt: sortOrder, _id: sortOrder };
+    if (dbPaginated) {
+      [invoices, total] = await Promise.all([
+        Invoice.find()
+          .sort(invoiceDbSort)
+          .skip(skip)
+          .limit(limit)
+          .lean(),
+        Invoice.countDocuments()
+      ]);
+    } else {
+      invoices = await Invoice.find()
+        .sort({ invoiceDate: -1, createdAt: -1, _id: -1 })
+        .lean();
+    }
 
     // Fetch customers and vendors
     const customerIds = invoices.filter(inv => inv.clientType === 'Customer').map(inv => inv.clientId);
@@ -256,7 +276,7 @@ router.get('/', async (req, res) => {
 
     // Attach client data as vendorId (consistent with purchase invoices)
     const invoicesWithClients = invoices.map(inv => {
-      const invObj = inv.toObject();
+      const invObj = inv.toObject ? inv.toObject() : inv;
       if (invObj.clientType === 'Customer') {
         invObj.vendorId = customerMap.get(invObj.clientId?.toString()) || null;
       } else {
@@ -340,10 +360,10 @@ router.get('/', async (req, res) => {
     });
 
     // Get total count
-    const total = search ? filteredInvoices.length : await Invoice.countDocuments();
+    if (!dbPaginated) total = filteredInvoices.length;
 
-    // Apply pagination after filtering and sorting
-    const paginatedInvoices = filteredInvoices.slice(skip, skip + limit);
+    // Computed or text-derived sorting is paginated after in-memory processing; direct sorts use MongoDB pagination.
+    const paginatedInvoices = dbPaginated ? filteredInvoices : filteredInvoices.slice(skip, skip + limit);
 
     // Fetch user data for createdBy
     const userIds = paginatedInvoices.map(inv => inv.createdBy).filter(Boolean);

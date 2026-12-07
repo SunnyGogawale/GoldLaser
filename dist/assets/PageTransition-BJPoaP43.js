@@ -1,0 +1,1 @@
+import{V as e,b as t}from"./index-Bs9EsGKF.js";import{t as n}from"./jsx-runtime-BE_-AlP_.js";var r=n();function i({children:n,className:i,style:a}){return(0,r.jsx)(e.div,{className:i,style:{minHeight:`100%`,...a},...t,children:n})}export{i as default};

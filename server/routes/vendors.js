@@ -9,6 +9,7 @@ const SaleInvoice = require('../models/SaleInvoice');
 const SalePayment = require('../models/SalePayment');
 const User = require('../models/User');
 const { sendErrorResponse } = require('../utils/errorHandler');
+const { getVendorOutstandingBalances } = require('../utils/outstandingBalances');
 
 async function getVendorOutstanding(vendorId) {
   try {
@@ -241,15 +242,24 @@ router.get('/', async (req, res) => {
           .skip(skip)
           .limit(limit);
 
-    // Calculate outstanding for each vendor
-    let vendorsWithOutstanding = await Promise.all(
-      vendors.map(async (vendor) => {
-        const vendorObj = vendor.toObject();
-        vendorObj.outstanding = await getVendorOutstanding(vendor._id);
-        vendorObj.customFields = vendor.customFields || {};
-        return vendorObj;
-      })
-    );
+    // Calculate outstanding balances in four batched aggregations instead of 4*N queries.
+    const outstandingBalances = await getVendorOutstandingBalances({
+      vendorIds: vendors.map((vendor) => vendor._id),
+      PurchaseInvoice,
+      PurchasePayment,
+      SaleInvoice,
+      SalePayment
+    });
+    let vendorsWithOutstanding = vendors.map((vendor) => {
+      const vendorObj = vendor.toObject();
+      vendorObj.outstanding = outstandingBalances.get(vendor._id.toString()) || {
+        outstanding: 0,
+        receivableAmount: 0,
+        payableAmount: 0
+      };
+      vendorObj.customFields = vendor.customFields || {};
+      return vendorObj;
+    });
 
     // If sorting by outstanding, do it client-side after calculation
     if (sortColumn === 'outstanding') {
