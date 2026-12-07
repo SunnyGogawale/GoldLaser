@@ -442,7 +442,7 @@ router.get('/:id', async (req, res) => {
 });
 
 // Add a new customer
-router.post(['/', '/csv-import'], async (req, res) => {
+const createCustomer = async (req, res) => {
   try {
     const preserveCsvValues = req.path === '/csv-import';
     let generatedId = req.body.id;
@@ -491,7 +491,10 @@ router.post(['/', '/csv-import'], async (req, res) => {
     }
     sendErrorResponse(res, err, 'Something went wrong. Please try again later.', 400, 'customers.create');
   }
-});
+};
+
+router.post('/', createCustomer);
+router.post('/csv-import', requireActiveAdmin, createCustomer);
 
 // Update a customer
 router.put('/:id', async (req, res) => {

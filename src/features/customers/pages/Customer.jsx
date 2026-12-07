@@ -552,7 +552,7 @@ function Customer() {
         showSuccessToast('Customer updated successfully!');
       } else {
         // Add new customer to list
-        const response = await fetch(`${API_URL}/csv-import`, {
+        const response = await fetch(API_URL, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -606,6 +606,7 @@ function Customer() {
   };
 
   const openCsvImportModal = () => {
+    if (!isAdmin) return
     setCsvImportOpen(true)
     setCsvImportError('')
     setCsvImportResult(null)
@@ -685,6 +686,7 @@ function Customer() {
   }
 
   const handleCsvImportSubmit = async () => {
+    if (!isAdmin) return
     if (!csvDataRows.length) {
       setCsvImportError('Please choose a CSV file first.')
       return
@@ -1079,24 +1081,26 @@ function Customer() {
   return (
     <div className="dashboard-content customer-page-content" style={{ padding: '1rem' }}>
       <div className="customer-desktop-add" style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 0, gap: '0.75rem', flexWrap: 'wrap' }}>
-        <MotionButton
-          type="button"
-          onClick={openCsvImportModal}
-          disabled={loading || csvImporting}
-          style={{
-            padding: '0.5rem 1rem',
-            background: 'var(--bg-main)',
-            color: 'var(--text-header)',
-            border: '1px solid var(--border)',
-            borderRadius: '8px',
-            fontSize: '0.9375rem',
-            fontWeight: 700,
-            cursor: loading || csvImporting ? 'not-allowed' : 'pointer',
-            opacity: loading || csvImporting ? 0.7 : 1
-          }}
-        >
-          Upload CSV
-        </MotionButton>
+        {isAdmin && (
+          <MotionButton
+            type="button"
+            onClick={openCsvImportModal}
+            disabled={loading || csvImporting}
+            style={{
+              padding: '0.5rem 1rem',
+              background: 'var(--bg-main)',
+              color: 'var(--text-header)',
+              border: '1px solid var(--border)',
+              borderRadius: '8px',
+              fontSize: '0.9375rem',
+              fontWeight: 700,
+              cursor: loading || csvImporting ? 'not-allowed' : 'pointer',
+              opacity: loading || csvImporting ? 0.7 : 1
+            }}
+          >
+            Upload CSV
+          </MotionButton>
+        )}
         <MotionButton
           type="button"
           onClick={openCreateCustomer}
@@ -1118,7 +1122,7 @@ function Customer() {
         </MotionButton>
       </div>
 
-      {csvImportOpen && (
+      {isAdmin && csvImportOpen && (
         <ActionMenuPortal>
           <div
             style={{
